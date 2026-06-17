@@ -1,0 +1,6 @@
+{
+  "name": "Trinix Chat Hub",
+  "description": "An end-to-end encrypted chat platform featuring direct messaging, private group rooms, and complete client-side security verification using RSA-2048 and AES-GCM-256 ciphers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

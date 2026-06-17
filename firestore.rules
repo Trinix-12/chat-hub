@@ -1,0 +1,125 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'publicKeyJwk', 'salt', 'createdAt'])
+        && data.keys().size() == 5
+        && data.uid == request.auth.uid
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
+        && data.publicKeyJwk is string && data.publicKeyJwk.size() <= 2000
+        && data.salt is string && data.salt.size() <= 128
+        && data.createdAt is int;
+    }
+
+    function isValidSecurePrivateKey(data) {
+      return data.keys().hasAll(['uid', 'encryptedPrivateKeyJwk', 'iv'])
+        && data.keys().size() == 3
+        && data.uid == request.auth.uid
+        && data.encryptedPrivateKeyJwk is string && data.encryptedPrivateKeyJwk.size() <= 5000
+        && data.iv is string && data.iv.size() <= 128;
+    }
+
+    function isValidChatRoom(data) {
+      return data.keys().hasAll(['id', 'isGroup', 'nameEncrypted', 'nameIv', 'memberIds', 'createdById', 'createdAt', 'lastMessageText', 'lastMessageIv', 'lastMessageTime'])
+        && data.keys().size() == 10
+        && data.id is string && data.id.size() <= 128
+        && data.isGroup is bool
+        && data.nameEncrypted is string && data.nameEncrypted.size() <= 500
+        && data.nameIv is string && data.nameIv.size() <= 128
+        && data.memberIds is list
+        && data.memberIds.size() >= 1 && data.memberIds.size() <= 50
+        && data.createdById == request.auth.uid
+        && data.createdAt is int;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'senderId', 'senderUsername', 'encryptedText', 'iv', 'createdAt'])
+        && data.keys().size() == 6
+        && data.id is string && data.id.size() <= 128
+        && data.senderId == request.auth.uid
+        && data.senderUsername is string && data.senderUsername.size() <= 32
+        && data.encryptedText is string && data.encryptedText.size() <= 20000
+        && data.iv is string && data.iv.size() <= 128
+        && data.createdAt is int;
+    }
+
+    // --- Users Profiles path ---
+    match /users/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isOwner(userId) && isValidUserProfile(incoming());
+      // Profiles are immutable once signs up
+      allow update, delete: if false;
+
+      // Split Private Collection Strategy for encrypted private keys (PII Isolation and security)
+      match /private/secureKey {
+        allow get, create: if isOwner(userId) && (request.method == 'create' ? isValidSecurePrivateKey(incoming()) : true);
+        allow update, delete: if false;
+      }
+    }
+
+    // --- Rooms path ---
+    match /rooms/{roomId} {
+      // Allow read/get if user is designated room member
+      allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.memberIds);
+      // Secure List query: enforcer prevents query scraping. Check member list
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+
+      // Allow room creation
+      allow create: if isSignedIn() && isValidChatRoom(incoming()) && request.auth.uid in incoming().memberIds;
+      // Allow specific symmetric updates like updating the last message tracking state
+      allow update: if isSignedIn() && request.auth.uid in existing().memberIds 
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageIv', 'lastMessageTime'])
+        );
+      allow delete: if false;
+
+      // --- Room Keys subcollection ---
+      match /keys/{userId} {
+        // Only target member can fetch their own encrypted copy of the group key
+        allow get: if isOwner(userId);
+        // Only members or creators can create key files for participants
+        allow create: if isSignedIn() && (isOwner(userId) || request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.createdById);
+        allow update, delete: if false;
+      }
+
+      // --- Room Messages subcollection ---
+      match /messages/{messageId} {
+        // Enforce membership to list message history (Master Gate)
+        allow list, get: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds;
+        // Verify sender and validate types
+        allow create: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds 
+          && isValidChatMessage(incoming());
+        allow update, delete: if false;
+      }
+    }
+  }
+}

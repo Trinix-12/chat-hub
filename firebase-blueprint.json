@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile metadata of a chat user including their RSA-OAEP public key.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth User UID"
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique username in lowercase"
+        },
+        "publicKeyJwk": {
+          "type": "string",
+          "description": "RSA public key exported as a JWK JSON string format"
+        },
+        "salt": {
+          "type": "string",
+          "description": "Salt used to run PBKDF2 local password hash derivations"
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Epoch timestamp of profile creation"
+        }
+      },
+      "required": ["uid", "username", "publicKeyJwk", "salt", "createdAt"]
+    },
+    "SecurePrivateKey": {
+      "title": "SecurePrivateKey",
+      "description": "User's encrypted RSA private key. Strictly read-only for the owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner's User UID"
+        },
+        "encryptedPrivateKeyJwk": {
+          "type": "string",
+          "description": "RSA private key in JWK format, encrypted with PBKDF2-derived AES key"
+        },
+        "iv": {
+          "type": "string",
+          "description": "12-byte initialization vector (in Hex encoding) for AES-GCM decrypting the private key"
+        }
+      },
+      "required": ["uid", "encryptedPrivateKeyJwk", "iv"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "A communication room (could be a direct chat or a multi-user private group).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique ID of the room"
+        },
+        "isGroup": {
+          "type": "boolean",
+          "description": "Whether this represents a multi-user group chat"
+        },
+        "nameEncrypted": {
+          "type": "string",
+          "description": "Group name encrypted with the room symmetric AES key, or username for DMs"
+        },
+        "nameIv": {
+          "type": "string",
+          "description": "IV for decrypting the group name"
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Array of user UIDs who are members of this room"
+        },
+        "createdById": {
+          "type": "string",
+          "description": "User UID of creator"
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Epoch timestamp when the room was authorized"
+        }
+      },
+      "required": ["id", "isGroup", "nameEncrypted", "memberIds", "createdById", "createdAt"]
+    },
+    "RoomKeyInfo": {
+      "title": "RoomKeyInfo",
+      "description": "The symmetric room key encrypted for a specific user using their RSA public key.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Target chat room ID"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Intended user recipient UID"
+        },
+        "encryptedRoomKey": {
+          "type": "string",
+          "description": "256-bit symmetric AES key encrypted with the target user's public key (in Hex)"
+        }
+      },
+      "required": ["roomId", "userId", "encryptedRoomKey"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An end-to-end encrypted message belonging to a specific conversation room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique message ID"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Message sender UID"
+        },
+        "senderUsername": {
+          "type": "string",
+          "description": "Message sender username"
+        },
+        "encryptedText": {
+          "type": "string",
+          "description": "Ciphertext message encrypted with GCM room-key"
+        },
+        "iv": {
+          "type": "string",
+          "description": "12-byte initialization vector (in Hex encoding)"
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Message server epoch timestamp"
+        }
+      },
+      "required": ["id", "senderId", "senderUsername", "encryptedText", "iv", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Directory of user profiles matching Firebase UID."
+    },
+    "/users/{userId}/private/secureKey": {
+      "schema": "SecurePrivateKey",
+      "description": "Secure storage of the user's password-encrypted private key."
+    },
+    "/rooms/{roomId}": {
+      "schema": "ChatRoom",
+      "description": "Communication group spaces or DM containers."
+    },
+    "/rooms/{roomId}/keys/{userId}": {
+      "schema": "RoomKeyInfo",
+      "description": "Encrypted room symmetric key targets."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Sub-collections of messages encrypted under group's key."
+    }
+  }
+}
